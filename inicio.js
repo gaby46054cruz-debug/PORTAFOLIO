@@ -27,6 +27,7 @@ const loginForm = document.getElementById('login-form');
 const loginError = document.getElementById('login-error');
 const adminPanel = document.getElementById('admin-panel');
 const logoutBtn = document.getElementById('logout-btn');
+const closeAdminBtn = document.getElementById('close-admin-btn');
 
 let initialLoadDone = false;
 
@@ -54,6 +55,7 @@ let portfolioData = {
       title: "Infraestructura de Redes y Sistemas",
       desc: "Especialista en instalación, subneteo VLAN, administración de servidores, configuración de router Cisco, QoS y despliegues de cámaras de seguridad CCTV.",
       images: [],
+      videos: [],
       buttons: [
         { label: "Ver Certificados", url: "#" },
         { label: "Contactar por Proyecto", url: "#" }
@@ -70,17 +72,54 @@ let portfolioData = {
   }
 };
 
+// EXTRAER ID DE YOUTUBE SI APLICA
+function getYouTubeId(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.includes("youtu.be")) {
+      return parsed.pathname.replace("/", "").trim();
+    }
+    if (parsed.hostname.includes("youtube.com")) {
+      if (parsed.searchParams.get("v")) {
+        return parsed.searchParams.get("v").trim();
+      }
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      const embedIdx = parts.findIndex(p => p === "embed" || p === "shorts" || p === "v");
+      if (embedIdx !== -1 && parts[embedIdx + 1]) {
+        return parts[embedIdx + 1].trim();
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 // 1. ESCUCHAR CAMBIOS EN FIRESTORE EN TIEMPO REAL
-const docRef = doc(db, "portfolio", "main_content");
-onSnapshot(docRef, (docSnap) => {
+const docRef = doc(db, "portafolio", "main_content");
+onSnapshot(docRef, async (docSnap) => {
   if (docSnap.exists()) {
     portfolioData = docSnap.data();
     renderPortfolio();
   } else {
-    setDoc(docRef, portfolioData);
     renderPortfolio();
+    if (auth.currentUser) {
+      try {
+        await setDoc(docRef, portfolioData);
+      } catch (err) {
+        console.error("No se pudo inicializar el documento:", err);
+      }
+    }
   }
 
+  if (!initialLoadDone) {
+    initialLoadDone = true;
+    document.body.classList.add('loaded');
+    setTimeout(() => {
+      loaderScreen.classList.add('hidden');
+    }, 200);
+  }
+}, (error) => {
+  console.error("Error al leer Firestore:", error);
+  renderPortfolio();
   if (!initialLoadDone) {
     initialLoadDone = true;
     document.body.classList.add('loaded');
@@ -95,15 +134,15 @@ function renderPortfolio() {
   document.getElementById('year').textContent = new Date().getFullYear();
 
   // Encabezado
-  document.getElementById('user-name').textContent = portfolioData.profile.name || "José Gabriel Cruz";
-  if (portfolioData.profile.image) {
+  document.getElementById('user-name').textContent = portfolioData.profile?.name || "José Gabriel Cruz";
+  if (portfolioData.profile?.image) {
     document.getElementById('profile-img').src = portfolioData.profile.image;
   }
 
   // Campos personales
   const grid = document.getElementById('info-grid');
   grid.innerHTML = '';
-  (portfolioData.profile.fields || []).forEach(f => {
+  (portfolioData.profile?.fields || []).forEach(f => {
     const item = document.createElement('div');
     item.className = 'info-item';
     item.innerHTML = `<i class="fa-solid ${f.icon}"></i> <div><strong>${f.label}:</strong> <span>${f.value}</span></div>`;
@@ -113,7 +152,7 @@ function renderPortfolio() {
   // Botones de Cabecera Centrados
   const headerBtnsDiv = document.getElementById('header-quick-buttons');
   headerBtnsDiv.innerHTML = '';
-  (portfolioData.profile.headerButtons || []).forEach(b => {
+  (portfolioData.profile?.headerButtons || []).forEach(b => {
     const iconHTML = b.icon ? `<i class="fa-solid ${b.icon}"></i> ` : '';
     const link = document.createElement('a');
     link.className = 'btn-header-custom';
@@ -181,6 +220,47 @@ function renderPortfolio() {
         boxesHTML += `</div>`;
       }
 
+      // Videos (Sin autoplay, botón central con sonido, controles para adelantar/retroceder/volumen)
+      if (b.videos && b.videos.length > 0) {
+        boxesHTML += `<div class="box-videos-list">`;
+        b.videos.forEach(rawVideoUrl => {
+          const videoUrl = (rawVideoUrl || '').trim();
+          if (!videoUrl) return;
+
+          const ytId = getYouTubeId(videoUrl);
+          if (ytId) {
+            boxesHTML += `
+              <div class="video-player-wrapper">
+                <iframe
+                  class="video-embed-frame"
+                  src="https://www.youtube.com/embed/${ytId}?rel=0"
+                  title="Reproductor de video"
+                  allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowfullscreen>
+                </iframe>
+              </div>
+            `;
+          } else {
+            boxesHTML += `
+              <div class="video-player-wrapper">
+                <video
+                  class="video-player-element"
+                  src="${videoUrl}"
+                  controls
+                  controlsList="nodownload"
+                  preload="metadata"
+                  playsinline>
+                </video>
+                <button type="button" class="video-center-play-btn" aria-label="Reproducir video con sonido" title="Reproducir con sonido">
+                  <i class="fa-solid fa-play"></i>
+                </button>
+              </div>
+            `;
+          }
+        });
+        boxesHTML += `</div>`;
+      }
+
       // Botones Palpitantes
       if (b.buttons && b.buttons.length > 0) {
         boxesHTML += `<div class="buttons-grid">`;
@@ -195,6 +275,42 @@ function renderPortfolio() {
 
     secBlock.innerHTML = boxesHTML;
     container.appendChild(secBlock);
+  });
+
+  bindVideoControls();
+}
+
+// ACTIVAR REPRODUCCIÓN CON SONIDO DESDE EL BOTÓN CENTRAL
+function bindVideoControls() {
+  document.querySelectorAll('.video-player-wrapper').forEach(wrapper => {
+    const video = wrapper.querySelector('video.video-player-element');
+    const playBtn = wrapper.querySelector('.video-center-play-btn');
+    if (!video || !playBtn) return;
+
+    playBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        video.muted = false;
+        video.volume = 1;
+        await video.play();
+        wrapper.classList.add('is-playing');
+      } catch (err) {
+        console.error("No se pudo iniciar la reproducción:", err);
+      }
+    });
+
+    video.addEventListener('play', () => {
+      video.muted = false;
+      wrapper.classList.add('is-playing');
+    });
+
+    video.addEventListener('pause', () => {
+      wrapper.classList.remove('is-playing');
+    });
+
+    video.addEventListener('ended', () => {
+      wrapper.classList.remove('is-playing');
+    });
   });
 }
 
@@ -226,6 +342,12 @@ loginForm.addEventListener('submit', async (e) => {
   }
 });
 
+// OCULTAR PANEL SIN CERRAR SESIÓN
+closeAdminBtn.addEventListener('click', () => {
+  adminPanel.classList.remove('active');
+});
+
+// CERRAR SESIÓN DEFINITIVAMENTE
 logoutBtn.addEventListener('click', () => {
   signOut(auth);
   adminPanel.classList.remove('active');
@@ -244,19 +366,19 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 // 5. LLENAR FORMULARIOS DE ADMINISTRACIÓN
 function populateAdminForm() {
   // Perfil
-  document.getElementById('edit-profile-name').value = portfolioData.profile.name || '';
-  document.getElementById('edit-profile-img').value = portfolioData.profile.image || '';
+  document.getElementById('edit-profile-name').value = portfolioData.profile?.name || '';
+  document.getElementById('edit-profile-img').value = portfolioData.profile?.image || '';
 
   const fieldsContainer = document.getElementById('personal-fields-container');
   fieldsContainer.innerHTML = '';
-  (portfolioData.profile.fields || []).forEach((f) => {
+  (portfolioData.profile?.fields || []).forEach((f) => {
     addFieldInput(f.icon, f.label, f.value);
   });
 
   // Botones de Cabecera en el Admin
   const headerBtnsContainer = document.getElementById('header-buttons-container');
   headerBtnsContainer.innerHTML = '';
-  (portfolioData.profile.headerButtons || []).forEach((hb) => {
+  (portfolioData.profile?.headerButtons || []).forEach((hb) => {
     addHeaderButtonInput(hb.label, hb.url, hb.icon);
   });
 
@@ -277,43 +399,47 @@ function renderAdminBoxesList() {
     item.innerHTML = `
       <span><strong>[${b.section}]</strong> ${b.title}</span>
       <div style="display: flex; gap: 8px;">
-        <button class="btn btn-secondary-outline" style="padding: 4px 10px; font-size: 0.8rem;" onclick="editBox(${i})"><i class="fa-solid fa-pen"></i> Editar</button>
-        <button class="btn btn-danger-outline" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteBox(${i})"><i class="fa-solid fa-trash"></i> Eliminar</button>
+        <button type="button" class="btn btn-secondary-outline" style="padding: 4px 10px; font-size: 0.8rem;" onclick="editBox(${i})"><i class="fa-solid fa-pen"></i> Editar</button>
+        <button type="button" class="btn btn-danger-outline" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteBox(${i})"><i class="fa-solid fa-trash"></i> Eliminar</button>
       </div>
     `;
     boxesList.appendChild(item);
   });
 }
 
-// CAMPO DINÁMICO DE DATOS PERSONALES
+// CAMPO DINÁMICO DE DATOS PERSONALES (CON BOTÓN ELIMINAR)
 function addFieldInput(icon = 'fa-info-circle', label = '', value = '') {
   const container = document.getElementById('personal-fields-container');
   const div = document.createElement('div');
-  div.className = 'inline-input mt-20';
+  div.className = 'inline-input mt-10';
   div.innerHTML = `
     <input type="text" placeholder="Icono (ej: fa-phone)" value="${icon}" class="field-icon">
     <input type="text" placeholder="Etiqueta" value="${label}" class="field-label">
     <input type="text" placeholder="Valor" value="${value}" class="field-value">
+    <button type="button" class="btn-remove-row" title="Eliminar este campo">&times;</button>
   `;
+  div.querySelector('.btn-remove-row').addEventListener('click', () => div.remove());
   container.appendChild(div);
 }
 document.getElementById('add-field-btn').addEventListener('click', () => addFieldInput());
 
-// CAMPO DINÁMICO DE BOTONES DE CABECERA
+// CAMPO DINÁMICO DE BOTONES DE CABECERA (CON BOTÓN ELIMINAR)
 function addHeaderButtonInput(label = '', url = '', icon = 'fa-envelope') {
   const container = document.getElementById('header-buttons-container');
   const div = document.createElement('div');
-  div.className = 'inline-input mt-20';
+  div.className = 'inline-input mt-10';
   div.innerHTML = `
     <input type="text" placeholder="Texto (ej: Contacto)" value="${label}" class="header-btn-label">
     <input type="url" placeholder="URL Destino" value="${url}" class="header-btn-url">
     <input type="text" placeholder="Icono (ej: fa-paper-plane)" value="${icon}" class="header-btn-icon">
+    <button type="button" class="btn-remove-row" title="Eliminar este botón">&times;</button>
   `;
+  div.querySelector('.btn-remove-row').addEventListener('click', () => div.remove());
   container.appendChild(div);
 }
 document.getElementById('add-header-btn').addEventListener('click', () => addHeaderButtonInput());
 
-// GENERAR CAMPOS DE BOTONES PARA RECUADROS
+// GENERAR CAMPOS DE BOTONES PARA RECUADROS (CON BOTÓN ELIMINAR)
 document.getElementById('gen-buttons-btn').addEventListener('click', () => {
   const count = parseInt(document.getElementById('box-btn-count').value) || 0;
   generateBoxButtonsInputs(count);
@@ -325,11 +451,16 @@ function generateBoxButtonsInputs(count, existingButtons = []) {
   for (let i = 0; i < count; i++) {
     const btn = existingButtons[i] || { label: '', url: '' };
     const div = document.createElement('div');
-    div.className = 'inline-input mt-20';
+    div.className = 'inline-input mt-10';
     div.innerHTML = `
       <input type="text" placeholder="Nombre del Botón ${i+1}" value="${btn.label}" class="btn-name-input">
       <input type="url" placeholder="URL Destino https://..." value="${btn.url}" class="btn-url-input">
+      <button type="button" class="btn-remove-row" title="Eliminar este botón">&times;</button>
     `;
+    div.querySelector('.btn-remove-row').addEventListener('click', () => {
+      div.remove();
+      document.getElementById('box-btn-count').value = container.querySelectorAll('.inline-input').length;
+    });
     container.appendChild(div);
   }
 }
@@ -377,6 +508,7 @@ window.editBox = (index) => {
   document.getElementById('box-title').value = b.title || '';
   document.getElementById('box-desc').value = b.desc || '';
   document.getElementById('box-images').value = (b.images || []).join(', ');
+  document.getElementById('box-videos').value = (b.videos || []).join(', ');
 
   const btnCount = (b.buttons || []).length;
   document.getElementById('box-btn-count').value = btnCount;
@@ -410,7 +542,9 @@ document.getElementById('box-form').addEventListener('submit', async (e) => {
   const title = document.getElementById('box-title').value;
   const desc = document.getElementById('box-desc').value;
   const rawImages = document.getElementById('box-images').value;
-  const images = rawImages ? rawImages.split(',').map(s => s.trim()) : [];
+  const images = rawImages ? rawImages.split(',').map(s => s.trim()).filter(Boolean) : [];
+  const rawVideos = document.getElementById('box-videos').value;
+  const videos = rawVideos ? rawVideos.split(',').map(s => s.trim()).filter(Boolean) : [];
 
   const btnNames = document.querySelectorAll('.btn-name-input');
   const btnUrls = document.querySelectorAll('.btn-url-input');
@@ -423,7 +557,7 @@ document.getElementById('box-form').addEventListener('submit', async (e) => {
 
   const boxObject = {
     id: editIndex >= 0 ? portfolioData.boxes[editIndex].id : `box-${Date.now()}`,
-    section, title, desc, images, buttons
+    section, title, desc, images, videos, buttons
   };
 
   if (!portfolioData.boxes) portfolioData.boxes = [];
