@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Portafolio | José Gabriel Cruz</title>
-  <link rel="stylesheet" href="inicio.css">
+  <link rel="stylesheet" href="portafolio.css">
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -94,7 +94,10 @@
     <div class="modal-content admin-box">
       <div class="admin-header">
         <h2><i class="fa-solid fa-sliders"></i> Gestor del Portafolio</h2>
-        <button id="logout-btn" class="btn btn-danger-outline"><i class="fa-solid fa-right-from-bracket"></i> Salir</button>
+        <div class="admin-header-actions">
+          <button type="button" id="logout-btn" class="btn btn-danger-outline"><i class="fa-solid fa-right-from-bracket"></i> Salir</button>
+          <button type="button" id="close-admin-btn" class="btn-close-panel" title="Ocultar panel sin cerrar sesión">&times;</button>
+        </div>
       </div>
 
       <!-- BOTONES DE PESTAÑA EN FILA -->
@@ -119,13 +122,13 @@
 
           <h4>Campos de Información (Icono, Etiqueta, Valor)</h4>
           <div id="personal-fields-container"></div>
-          <button type="button" id="add-field-btn" class="btn btn-secondary-outline">+ Agregar Campo de Datos</button>
+          <button type="button" id="add-field-btn" class="btn btn-secondary-outline mt-10">+ Agregar Campo de Datos</button>
 
           <hr class="divider">
 
           <h4>Botones Centrados de Cabecera (Contacto, Enlaces, etc.)</h4>
           <div id="header-buttons-container"></div>
-          <button type="button" id="add-header-btn" class="btn btn-secondary-outline">+ Agregar Botón Centrado</button>
+          <button type="button" id="add-header-btn" class="btn btn-secondary-outline mt-10">+ Agregar Botón Centrado</button>
 
           <button type="submit" class="btn btn-gold mt-20">Guardar Cambios de Encabezado</button>
         </form>
@@ -151,6 +154,10 @@
           <div class="form-group">
             <label>URLs de Imágenes (separadas por coma para Carrusel)</label>
             <textarea id="box-images" rows="2" placeholder="https://link1.jpg, https://link2.jpg"></textarea>
+          </div>
+          <div class="form-group">
+            <label>URLs de Videos (separadas por coma - enlaces directos .mp4/.webm o YouTube)</label>
+            <textarea id="box-videos" rows="2" placeholder="https://ejemplo.com/video1.mp4, https://youtu.be/..."></textarea>
           </div>
 
           <div class="form-group">
@@ -213,6 +220,6 @@
     </div>
   </div>
 
-  <script type="module" src="inicio.js"></script>
+  <script type="module" src="portafolio.js"></script>
 </body>
 </html>
