@@ -1,8 +1,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-// CONFIGURACIÓN DE FIREBASE DIRECTA
+// CONFIGURACIÓN DE FIREBASE DIRECTA (MISMO PROYECTO)
 const firebaseConfig = {
   apiKey: "AIzaSyDih3egk9LegaaiY3hAZvYYA7Omvbx05qk",
   authDomain: "camaras-1d9c8.firebaseapp.com",
@@ -18,6 +18,12 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+// NUEVA COLECCIÓN Y NUEVO DOCUMENTO AISLADO
+const COLLECTION_NAME = "gc_portafolio_v2";
+const DOC_ID = "data";
+const docRef = doc(db, COLLECTION_NAME, DOC_ID);
+const BACKUP_KEY = "gc_portafolio_v2_backup";
+
 // ELEMENTOS DOM
 const loaderScreen = document.getElementById('loader-screen');
 const lockBtn = document.getElementById('admin-trigger-btn');
@@ -30,9 +36,10 @@ const logoutBtn = document.getElementById('logout-btn');
 const closeAdminBtn = document.getElementById('close-admin-btn');
 
 let initialLoadDone = false;
+let isSaving = false;
 
-// VALORES POR DEFECTO
-let portfolioData = {
+// VALORES POR DEFECTO (SOLO PARA VISUALIZACIÓN SI AÚN NO HAY DATOS)
+const defaultPortfolioData = {
   profile: {
     name: "José Gabriel Cruz",
     image: "https://via.placeholder.com/160",
@@ -51,15 +58,12 @@ let portfolioData = {
   boxes: [
     {
       id: "box-1",
-      section: "Técnico en Redes y Computación",
-      title: "Infraestructura de Redes y Sistemas",
-      desc: "Especialista en instalación, subneteo VLAN, administración de servidores, configuración de router Cisco, QoS y despliegues de cámaras de seguridad CCTV.",
+      section: "Técnico en Redes y Cámaras de Seguridad",
+      title: "Infraestructura de Redes, Computación y Cámaras de Seguridad",
+      desc: "Técnico Superior en Computación y Redes. Diseño, armado y mantenimiento de redes, cableados, fibra óptica, configuración de equipos, simulación en Cisco Packet Tracer y soporte técnico de computadoras.\n\nInstalación y configuración de cámaras de seguridad con sistemas DVR y NVR, tendido de cableado, acceso remoto y puesta a punto de equipos en nivel intermedio.",
       images: [],
       videos: [],
-      buttons: [
-        { label: "Ver Certificados", url: "#" },
-        { label: "Contactar por Proyecto", url: "#" }
-      ]
+      buttons: []
     }
   ],
   styles: {
@@ -71,6 +75,56 @@ let portfolioData = {
     btnColor: "#d4af37"
   }
 };
+
+function cloneData(data) {
+  return JSON.parse(JSON.stringify(data));
+}
+
+function normalizePortfolioData(raw) {
+  const base = cloneData(defaultPortfolioData);
+  if (!raw || typeof raw !== 'object') return base;
+
+  return {
+    profile: {
+      name: raw.profile?.name ?? base.profile.name,
+      image: raw.profile?.image ?? base.profile.image,
+      fields: Array.isArray(raw.profile?.fields) ? raw.profile.fields : base.profile.fields,
+      headerButtons: Array.isArray(raw.profile?.headerButtons) ? raw.profile.headerButtons : base.profile.headerButtons
+    },
+    boxes: Array.isArray(raw.boxes) ? raw.boxes : [],
+    styles: {
+      bgUrl: raw.styles?.bgUrl ?? base.styles.bgUrl,
+      cardBg: raw.styles?.cardBg ?? base.styles.cardBg,
+      footerBg: raw.styles?.footerBg ?? base.styles.footerBg,
+      textColor: raw.styles?.textColor ?? base.styles.textColor,
+      goldColor: raw.styles?.goldColor ?? base.styles.goldColor,
+      btnColor: raw.styles?.btnColor ?? base.styles.btnColor
+    }
+  };
+}
+
+function saveLocalBackup(data) {
+  try {
+    localStorage.setItem(BACKUP_KEY, JSON.stringify({
+      savedAt: Date.now(),
+      data: data
+    }));
+  } catch (_) {}
+}
+
+function loadLocalBackup() {
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.data) {
+      return normalizePortfolioData(parsed.data);
+    }
+  } catch (_) {}
+  return null;
+}
+
+let portfolioData = loadLocalBackup() || cloneData(defaultPortfolioData);
 
 // EXTRAER ID DE YOUTUBE SI APLICA
 function getYouTubeId(url) {
@@ -93,40 +147,78 @@ function getYouTubeId(url) {
   return null;
 }
 
-// 1. ESCUCHAR CAMBIOS EN FIRESTORE EN TIEMPO REAL
-const docRef = doc(db, "portafolio", "main_content");
-onSnapshot(docRef, async (docSnap) => {
-  if (docSnap.exists()) {
-    portfolioData = docSnap.data();
-    renderPortfolio();
-  } else {
-    renderPortfolio();
-    if (auth.currentUser) {
-      try {
-        await setDoc(docRef, portfolioData);
-      } catch (err) {
-        console.error("No se pudo inicializar el documento:", err);
-      }
-    }
+function hideLoaderOnce() {
+  if (!initialLoadDone) {
+    initialLoadDone = true;
+    document.body.classList.add('loaded');
+    setTimeout(() => {
+      loaderScreen.classList.add('hidden');
+    }, 200);
+  }
+}
+
+// GUARDAR EN NUEVA COLECCIÓN CON RESPALDO Y RENDER INMEDIATO
+async function persistPortfolio(nextData, successMessage) {
+  if (isSaving) {
+    alert('Se está guardando un cambio, esperá un momento...');
+    return false;
   }
 
-  if (!initialLoadDone) {
-    initialLoadDone = true;
-    document.body.classList.add('loaded');
-    setTimeout(() => {
-      loaderScreen.classList.add('hidden');
-    }, 200);
+  isSaving = true;
+  const cleanData = normalizePortfolioData(nextData);
+
+  // Actualizar estado y respaldo local primero
+  portfolioData = cleanData;
+  saveLocalBackup(cleanData);
+  renderPortfolio();
+  if (adminPanel.classList.contains('active')) {
+    renderAdminBoxesList();
   }
+
+  try {
+    await setDoc(docRef, cleanData);
+    saveLocalBackup(cleanData);
+    if (successMessage) {
+      alert(successMessage);
+    }
+    return true;
+  } catch (err) {
+    console.error("Error al guardar en Firestore:", err);
+    alert(`Aviso: no se pudo sincronizar con Firebase (${err.code || 'error'}), pero quedó guardado en este dispositivo: ${err.message || ''}`);
+    return true;
+  } finally {
+    isSaving = false;
+  }
+}
+
+// 1. ESCUCHAR CAMBIOS EN TIEMPO REAL DESDE LA NUEVA COLECCIÓN (SOLO LECTURA)
+onSnapshot(docRef, (docSnap) => {
+  if (isSaving) return;
+
+  if (docSnap.exists()) {
+    portfolioData = normalizePortfolioData(docSnap.data());
+    saveLocalBackup(portfolioData);
+    renderPortfolio();
+    if (adminPanel.classList.contains('active')) {
+      renderAdminBoxesList();
+    }
+  } else {
+    const localBackup = loadLocalBackup();
+    if (localBackup) {
+      portfolioData = localBackup;
+    }
+    renderPortfolio();
+  }
+
+  hideLoaderOnce();
 }, (error) => {
   console.error("Error al leer Firestore:", error);
-  renderPortfolio();
-  if (!initialLoadDone) {
-    initialLoadDone = true;
-    document.body.classList.add('loaded');
-    setTimeout(() => {
-      loaderScreen.classList.add('hidden');
-    }, 200);
+  const localBackup = loadLocalBackup();
+  if (localBackup) {
+    portfolioData = localBackup;
   }
+  renderPortfolio();
+  hideLoaderOnce();
 });
 
 // 2. RENDERIZAR TODO EL PORTAFOLIO CON ESTILOS
@@ -188,7 +280,7 @@ function renderPortfolio() {
 
   Object.keys(boxesBySection).forEach((secName, idx) => {
     const secId = `section-${idx}`;
-    
+
     // Link de Navegación
     const navLink = document.createElement('a');
     navLink.className = 'nav-link';
@@ -348,8 +440,10 @@ closeAdminBtn.addEventListener('click', () => {
 });
 
 // CERRAR SESIÓN DEFINITIVAMENTE
-logoutBtn.addEventListener('click', () => {
-  signOut(auth);
+logoutBtn.addEventListener('click', async () => {
+  try {
+    await signOut(auth);
+  } catch (_) {}
   adminPanel.classList.remove('active');
 });
 
@@ -365,7 +459,6 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 
 // 5. LLENAR FORMULARIOS DE ADMINISTRACIÓN
 function populateAdminForm() {
-  // Perfil
   document.getElementById('edit-profile-name').value = portfolioData.profile?.name || '';
   document.getElementById('edit-profile-img').value = portfolioData.profile?.image || '';
 
@@ -375,14 +468,21 @@ function populateAdminForm() {
     addFieldInput(f.icon, f.label, f.value);
   });
 
-  // Botones de Cabecera en el Admin
   const headerBtnsContainer = document.getElementById('header-buttons-container');
   headerBtnsContainer.innerHTML = '';
   (portfolioData.profile?.headerButtons || []).forEach((hb) => {
     addHeaderButtonInput(hb.label, hb.url, hb.icon);
   });
 
-  // Lista Recuadros Existentes
+  if (portfolioData.styles) {
+    document.getElementById('style-bg-url').value = portfolioData.styles.bgUrl || '';
+    document.getElementById('style-card-bg').value = portfolioData.styles.cardBg || '#12141a';
+    document.getElementById('style-footer-bg').value = portfolioData.styles.footerBg || '#0a0b0e';
+    document.getElementById('style-text-color').value = portfolioData.styles.textColor || '#e6e8ec';
+    document.getElementById('style-gold-color').value = portfolioData.styles.goldColor || '#d4af37';
+    document.getElementById('style-btn-color').value = portfolioData.styles.btnColor || '#d4af37';
+  }
+
   renderAdminBoxesList();
 }
 
@@ -471,7 +571,6 @@ document.getElementById('profile-form').addEventListener('submit', async (e) => 
   const name = document.getElementById('edit-profile-name').value;
   const image = document.getElementById('edit-profile-img').value;
 
-  // Recoger Datos
   const icons = document.querySelectorAll('.field-icon');
   const labels = document.querySelectorAll('.field-label');
   const values = document.querySelectorAll('.field-value');
@@ -482,7 +581,6 @@ document.getElementById('profile-form').addEventListener('submit', async (e) => 
     }
   });
 
-  // Recoger Botones de Cabecera
   const hLabels = document.querySelectorAll('.header-btn-label');
   const hUrls = document.querySelectorAll('.header-btn-url');
   const hIcons = document.querySelectorAll('.header-btn-icon');
@@ -493,9 +591,9 @@ document.getElementById('profile-form').addEventListener('submit', async (e) => 
     }
   });
 
-  portfolioData.profile = { name, image, fields, headerButtons };
-  await setDoc(docRef, portfolioData);
-  alert('¡Perfil y botones de cabecera guardados!');
+  const nextData = cloneData(portfolioData);
+  nextData.profile = { name, image, fields, headerButtons };
+  await persistPortfolio(nextData, '¡Perfil y botones de cabecera guardados!');
 });
 
 // EDITAR RECUADRO EXISTENTE
@@ -518,7 +616,6 @@ window.editBox = (index) => {
   document.getElementById('save-box-btn').textContent = 'Guardar Cambios';
   document.getElementById('cancel-edit-box-btn').style.display = 'inline-block';
 
-  // Desplazar arriba al formulario
   document.getElementById('tab-boxes').scrollTop = 0;
 };
 
@@ -555,39 +652,51 @@ document.getElementById('box-form').addEventListener('submit', async (e) => {
     }
   });
 
+  const nextData = cloneData(portfolioData);
+  if (!Array.isArray(nextData.boxes)) nextData.boxes = [];
+
   const boxObject = {
-    id: editIndex >= 0 ? portfolioData.boxes[editIndex].id : `box-${Date.now()}`,
-    section, title, desc, images, videos, buttons
+    id: editIndex >= 0 && nextData.boxes[editIndex]?.id ? nextData.boxes[editIndex].id : `box-${Date.now()}`,
+    section,
+    title,
+    desc,
+    images,
+    videos,
+    buttons
   };
 
-  if (!portfolioData.boxes) portfolioData.boxes = [];
-
   if (editIndex >= 0) {
-    portfolioData.boxes[editIndex] = boxObject;
+    nextData.boxes[editIndex] = boxObject;
   } else {
-    portfolioData.boxes.push(boxObject);
+    nextData.boxes.push(boxObject);
   }
 
-  await setDoc(docRef, portfolioData);
-  resetBoxForm();
-  renderAdminBoxesList();
-  alert(editIndex >= 0 ? '¡Recuadro editado correctamente!' : '¡Recuadro creado exitosamente!');
+  const saved = await persistPortfolio(
+    nextData,
+    editIndex >= 0 ? '¡Recuadro editado correctamente!' : '¡Recuadro creado exitosamente!'
+  );
+  if (saved) {
+    resetBoxForm();
+  }
 });
 
 // ELIMINAR RECUADRO
 window.deleteBox = async (index) => {
   if (confirm('¿Deseas eliminar este recuadro?')) {
-    portfolioData.boxes.splice(index, 1);
-    await setDoc(docRef, portfolioData);
-    resetBoxForm();
-    renderAdminBoxesList();
+    const nextData = cloneData(portfolioData);
+    nextData.boxes.splice(index, 1);
+    const saved = await persistPortfolio(nextData, '¡Recuadro eliminado!');
+    if (saved) {
+      resetBoxForm();
+    }
   }
 };
 
 // GUARDAR DISEÑO / ESTILOS
 document.getElementById('style-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  portfolioData.styles = {
+  const nextData = cloneData(portfolioData);
+  nextData.styles = {
     bgUrl: document.getElementById('style-bg-url').value,
     cardBg: document.getElementById('style-card-bg').value,
     footerBg: document.getElementById('style-footer-bg').value,
@@ -595,6 +704,5 @@ document.getElementById('style-form').addEventListener('submit', async (e) => {
     goldColor: document.getElementById('style-gold-color').value,
     btnColor: document.getElementById('style-btn-color').value
   };
-  await setDoc(docRef, portfolioData);
-  alert('¡Estilos aplicados correctamente!');
+  await persistPortfolio(nextData, '¡Estilos aplicados correctamente!');
 });
